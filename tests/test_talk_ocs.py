@@ -24,6 +24,7 @@ import asyncio
 import io
 import json
 import threading
+import time
 import unittest
 import urllib.error
 from unittest import mock
@@ -425,6 +426,26 @@ class SlowStartTest(unittest.TestCase):
 
     def test_a_caller_who_gives_up_has_the_ring_stopped_after_it_started(self):
         self.assertEqual(self.ring("ring-session", None), ["started", "stopped"])
+
+
+@needs_media_stack
+class LeftoverSessionTest(unittest.TestCase):
+    """A session of the notify account that nobody is behind any more."""
+
+    def in_call(self, user, age):
+        import room_presence
+        client = mock.Mock()
+        client.call_manager.line = StubLine(notify_user=USER)
+        update = {"users": [{"sessionId": "s", "inCall": 1, "userId": user, "lastPing": time.time() - age}],
+                  "changed": [{"sessionId": "t", "inCall": 1}]}
+        seen = room_presence.RoomPresence(client).without_leftovers(update)
+        self.assertEqual(seen["changed"], update["changed"])
+        return bool(seen["users"][0]["inCall"])
+
+    def test_only_the_accounts_own_silent_session_is_not_in_the_call(self):
+        self.assertFalse(self.in_call(USER, age=600))
+        self.assertTrue(self.in_call(USER, age=10), "somebody may answer with this account")
+        self.assertTrue(self.in_call("somebody", age=600))
 
 
 @needs_media_stack
