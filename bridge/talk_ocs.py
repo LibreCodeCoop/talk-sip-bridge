@@ -34,9 +34,13 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
+from concurrent.futures import ThreadPoolExecutor
 
 from config import config
 from sip_messages import number_forms
+
+# Each is a PHP process on the server for as long as its push takes.
+RINGS_AT_ONCE = 8
 
 
 def request(opener, base: str, auth_header: str, method: str, path: str, body: dict = None,
@@ -77,6 +81,26 @@ def name_room(roomid: str, nc_user: str, nc_app_password: str, name: str) -> boo
     return False
 
 
+def write_caller(roomid: str, nc_user: str, nc_app_password: str, text: str):
+    """Leaves a line in the conversation saying who is calling.
+
+    Talk's own line says that this account started a call, which is the
+    same for every caller, and the conversation list shows the last line
+    rather than the room's name. Silent, because the call itself is what
+    notifies. Best effort, and nothing waits for it.
+
+    The text may hold a name from somebody's address book, so whatever Talk
+    would read as a mention, a link or formatting is taken out."""
+    text = " ".join(re.sub(r"://|[@*_~`#<>|\\\[\]\x00-\x1f]", " ", text).split())[:255]
+    base = config.backend_url.rstrip('/')
+    auth_header = "Basic " + base64.b64encode(f"{nc_user}:{nc_app_password}".encode()).decode()
+    try:
+        request(urllib.request.build_opener(), base, auth_header, "POST",
+                f"/ocs/v2.php/apps/spreed/api/v1/chat/{roomid}", {"message": text, "silent": True})
+    except (urllib.error.URLError, OSError) as e:
+        print(f"[talk] Could not write who is calling in room {roomid}: {e!r}")
+
+
 def start_ring(roomid: str, nc_user: str, nc_app_password: str):
     """Uses Talk's own OCS call-signaling API (POST .../call/{token}) to
     make the bridge's Nextcloud account one more device joining the room's
@@ -114,14 +138,13 @@ def start_ring(roomid: str, nc_user: str, nc_app_password: str):
         # A caller waits about twenty seconds, so how much of that this
         # takes is worth knowing on every call rather than guessing later.
         print(f"[talk] Talk is ringing for room {roomid} ({time.monotonic() - started:.1f}s to join the call)")
-        _ring_attendees(opener, base, auth_header, roomid, nc_user)
         return opener, session_id
     except (urllib.error.URLError, OSError, KeyError, ValueError) as e:
         print(f"[talk] Starting Talk call ring for room {roomid} failed: {e!r}")
         return None, None
 
 
-def _ring_attendees(opener, base: str, auth_header: str, roomid: str, nc_user: str):
+def ring_everyone(roomid: str, nc_user: str, nc_app_password: str, wanted=lambda: True):
     """Asks Talk to ring every real user in the room for the call that was
     just started. Joining the call alone does make Talk show an incoming
     call, but confirmed live: a client whose signaling session has gone
@@ -129,30 +152,46 @@ def _ring_attendees(opener, base: str, auth_header: str, roomid: str, nc_user: s
     no session ever joins the call. This is Talk's own "ring a participant
     for the ongoing call" path and delivers a fresh call notification, which
     is what gets the app to open a live session again. Best effort: the
-    join-driven ring stays in place regardless of what happens here."""
+    join-driven ring stays in place regardless of what happens here.
+
+    Everybody at once: Talk delivers the push notification before it
+    answers, which took 2.5s a person on one server, and the last of four
+    was rung when the caller had half given up. Without the cookies of the
+    session that started the call, because requests sharing one may be made
+    to wait for each other; Talk only asks that the account is in the call.
+
+    `wanted` is asked before each ring, for a call that is over or answered
+    by then. One that slips through is refused by Talk once this account
+    has left the call."""
+    base = config.backend_url.rstrip('/')
+    auth_header = "Basic " + base64.b64encode(f"{nc_user}:{nc_app_password}".encode()).decode()
     try:
-        raw = request(opener, base, auth_header, "GET",
-                                f"/ocs/v2.php/apps/spreed/api/v4/room/{roomid}/participants")
+        raw = request(urllib.request.build_opener(), base, auth_header, "GET",
+                      f"/ocs/v2.php/apps/spreed/api/v4/room/{roomid}/participants")
         participants = json.loads(raw)["ocs"]["data"]
     except (urllib.error.URLError, OSError, KeyError, ValueError) as e:
         print(f"[talk] Could not list participants of room {roomid} to ring them: {e!r}")
         return
-    for participant in participants:
-        if participant.get("actorType") != "users" or participant.get("actorId") == nc_user:
-            continue
-        attendee_id = participant.get("attendeeId")
-        if attendee_id is None:
-            continue
+
+    def ring(participant):
+        if not wanted():
+            return
+        who = participant.get("actorId")
         try:
-            request(opener, base, auth_header, "POST",
-                              f"/ocs/v2.php/apps/spreed/api/v4/call/{roomid}/ring/{attendee_id}", {})
-            print(f"[talk] Rang {participant.get('actorId')} for the call in room {roomid}")
+            request(urllib.request.build_opener(), base, auth_header, "POST",
+                    f"/ocs/v2.php/apps/spreed/api/v4/call/{roomid}/ring/{participant['attendeeId']}", {})
+            print(f"[talk] Rang {who} for the call in room {roomid}")
         except urllib.error.HTTPError as e:
             # Talk refuses with "status" for do-not-disturb and stays silent
             # for someone already in the call - neither is a bridge fault.
-            print(f"[talk] Could not ring {participant.get('actorId')}: HTTP {e.code} {e.read()[:200]!r}")
+            print(f"[talk] Could not ring {who}: HTTP {e.code} {e.read()[:200]!r}")
         except (urllib.error.URLError, OSError) as e:
-            print(f"[talk] Could not ring {participant.get('actorId')}: {e!r}")
+            print(f"[talk] Could not ring {who}: {e!r}")
+
+    people = [p for p in participants if p.get("actorType") == "users"
+              and p.get("actorId") != nc_user and p.get("attendeeId") is not None]
+    with ThreadPoolExecutor(max_workers=RINGS_AT_ONCE) as pool:
+        list(pool.map(ring, people))
 
 
 def end_room_call(roomid: str, nc_user: str, nc_app_password: str):
