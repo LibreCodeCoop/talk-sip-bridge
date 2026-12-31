@@ -180,7 +180,6 @@ class SubscriberOfferTest(unittest.TestCase):
 
 
 @needs_media_stack
-@needs_media_stack
 class FingerprintTest(unittest.TestCase):
     """Janus drops a description that names a hash it does not know."""
 
@@ -214,6 +213,7 @@ class FingerprintTest(unittest.TestCase):
         self.assertEqual(run(media.answer_subscriber_offer("person", "v=0 offer")), self.WANTED)
 
 
+@needs_media_stack
 class CandidateTest(unittest.TestCase):
     def test_a_candidate_reaches_the_connection(self):
         pc = FakePeerConnection()
