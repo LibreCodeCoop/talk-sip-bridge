@@ -64,6 +64,9 @@ class InboundCalls:
 
     def __init__(self, client):
         self.client = client
+        # Held while the room is being renamed, so that the name of one
+        # call cannot land on top of the next one's.
+        self.naming = asyncio.Lock()
 
     async def room_for(self, line, caller: str, dialled: str):
         """Which room an incoming call belongs in, and who the caller is
@@ -194,9 +197,15 @@ class InboundCalls:
             # Before ringing: the notification takes the name the room has
             # when it is sent. And before the check below, so a caller who
             # gives up meanwhile is still noticed.
-            await asyncio.to_thread(
-                talk_ocs.name_room, roomid, line.notify_user, line.notify_app_password,
-                line.ring_room_name.replace("{caller}", announced_number(caller) or line.unknown_caller))
+            async with self.naming:
+                with self.client._call_sessions_lock:
+                    entry = self.client._call_sessions.get(call_id)
+                    if entry is None:
+                        return
+                    entry.named_the_room = True
+                await asyncio.to_thread(
+                    talk_ocs.name_room, roomid, line.notify_user, line.notify_app_password,
+                    line.ring_room_name.replace("{caller}", announced_number(caller) or line.unknown_caller))
 
         with self.client._call_sessions_lock:
             entry = self.client._call_sessions.get(call_id)
@@ -219,6 +228,20 @@ class InboundCalls:
                 entry.talk_ring_opener = opener
                 entry.talk_ring_sessionid = ring_sessionid
         print(f"[talk] Ringing {line.notify_user} for call {call_id} from {caller}, watching room {roomid} for accept")
+
+    async def restore_room_name(self):
+        """Gives the room its own name back, unless it is another caller's
+        by now. Also when the bridge starts: it may have been stopped in the
+        middle of a call."""
+        line = self.client.call_manager.line
+        if not line.idle_room_name or not line.default_room_token or not line.notify_user:
+            return
+        async with self.naming:
+            with self.client._call_sessions_lock:
+                if any(entry.named_the_room for entry in self.client._call_sessions.values()):
+                    return
+            await asyncio.to_thread(talk_ocs.name_room, line.default_room_token, line.notify_user,
+                                    line.notify_app_password, line.idle_room_name, timeout=15)
 
     async def stop_ring(self, roomid: str, opener, line):
         await asyncio.to_thread(talk_ocs.stop_ring, opener, roomid, line.notify_user, line.notify_app_password)

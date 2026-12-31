@@ -122,6 +122,16 @@ for a caller who withheld theirs. The new name stays until somebody else
 calls. That leaves one line per caller in the conversation, which doubles
 as its call log, and a missed call still says whose it was.
 
+With `IDLE_ROOM_NAME` set the room goes back to that name when the call is
+over, and when the bridge starts, in case it was stopped during a call:
+
+```
+BRIDGE_IDLE_ROOM_NAME=Telephone
+```
+
+That is a second line in the conversation per call, and Talk then words a
+missed call with this name.
+
 Everybody in the room sees the name. `NOTIFY_USER` needs moderator rights
 in it (`occ talk:room:promote`). If renaming fails or takes longer than two
 seconds the call rings anyway, under the name the room had. A room meant
@@ -184,6 +194,7 @@ for anything besides this line's calls is the wrong place for it.
 | `BRIDGE_NOTIFY_USER` | (empty) | Per-line. Nextcloud account the bridge signs into to ring a call on this line's behalf, via Talk's own OCS call API - see "Ring notification" above. Empty leaves the line ringing with no Talk-side signal, as before this existed. |
 | `BRIDGE_NOTIFY_APP_PASSWORD` | (empty) | Per-line. App password for `BRIDGE_NOTIFY_USER`'s account. |
 | `BRIDGE_RING_ROOM_NAME` | (empty) | Per-line. What the room is called from the moment a call rings in it; must contain `{caller}` - see "Showing who is calling" above. Empty leaves its name alone. |
+| `BRIDGE_IDLE_ROOM_NAME` | (empty) | Per-line. What the room is called when no call is in it. Needs `BRIDGE_RING_ROOM_NAME`. Empty leaves the last caller's name. |
 | `BRIDGE_UNKNOWN_CALLER` | `unknown number` | Per-line. What `{caller}` says for a caller who withheld their number. |
 
 ## Media relay (only if the gateway can't reach this host directly)
