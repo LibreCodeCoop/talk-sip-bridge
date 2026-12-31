@@ -27,6 +27,7 @@ be handed back to stop_ring for Talk to attribute the leave correctly.
 import base64
 import http.cookiejar
 import json
+import re
 import time
 import urllib.error
 import urllib.request
@@ -70,6 +71,26 @@ def name_room(roomid: str, nc_user: str, nc_app_password: str, name: str) -> boo
     except (urllib.error.URLError, OSError) as e:
         print(f"[talk] Could not name room {roomid} after the caller: {e!r}")
     return False
+
+
+def write_caller(roomid: str, nc_user: str, nc_app_password: str, text: str):
+    """Leaves a line in the conversation saying who is calling.
+
+    Talk's own line says that this account started a call, which is the
+    same for every caller, and the conversation list shows the last line
+    rather than the room's name. Silent, because the call itself is what
+    notifies. Best effort, and nothing waits for it.
+
+    The text comes from outside, so whatever Talk would read as a mention,
+    a link or formatting is taken out."""
+    text = " ".join(re.sub(r"://|[@*_~`#<>|\\\[\]\x00-\x1f]", " ", text).split())[:255]
+    base = config.backend_url.rstrip('/')
+    auth_header = "Basic " + base64.b64encode(f"{nc_user}:{nc_app_password}".encode()).decode()
+    try:
+        request(urllib.request.build_opener(), base, auth_header, "POST",
+                f"/ocs/v2.php/apps/spreed/api/v1/chat/{roomid}", {"message": text, "silent": True})
+    except (urllib.error.URLError, OSError) as e:
+        print(f"[talk] Could not write who is calling in room {roomid}: {e!r}")
 
 
 def start_ring(roomid: str, nc_user: str, nc_app_password: str):

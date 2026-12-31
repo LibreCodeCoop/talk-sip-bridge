@@ -152,6 +152,12 @@ class LineConfig:
         if self.ring_room_name and "{caller}" not in self.ring_room_name:
             raise RuntimeError(f"{env_prefix}RING_ROOM_NAME must contain {{caller}}, "
                                f"not {self.ring_room_name!r}")
+        # And write the same as a line in the conversation, for its list of
+        # calls and for the conversation list, which shows the last line.
+        self.ring_chat_message = (env("RING_CHAT_MESSAGE", "") or "").strip().lower() == "true"
+        if self.ring_chat_message and not self.ring_room_name:
+            raise RuntimeError(f"{env_prefix}RING_CHAT_MESSAGE needs {env_prefix}RING_ROOM_NAME, "
+                               f"which says what to write")
         self.unknown_caller = (env("UNKNOWN_CALLER", "") or "").strip() or "unknown number"
 
         # Which of the numbers reaching this line are the bridge's own,

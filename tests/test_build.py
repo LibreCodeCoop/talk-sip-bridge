@@ -108,6 +108,9 @@ class ConfigBuildTest(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             with env(BRIDGE_RING_ROOM_NAME="Call from caller"):
                 pass
+        with self.assertRaises(RuntimeError):
+            with env(BRIDGE_RING_CHAT_MESSAGE="true"):   # nothing says what to write
+                pass
 
     def test_the_environment_a_test_sees_is_only_the_one_it_asked_for(self):
         """Run from a shell that sourced a deployment's env file, the suite
