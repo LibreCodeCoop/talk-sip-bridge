@@ -41,7 +41,7 @@ with `<id>` any identifier made of letters, digits and underscore. Every
 per-line variable in the tables below (everything except
 `BRIDGE_REGISTER_EXPIRES`, `BRIDGE_SIP_RESPONSE_TIMEOUT`,
 `BRIDGE_OUTBOUND_CALL_TIMEOUT`, `BRIDGE_MAX_CALL_DURATION`,
-`BRIDGE_AUTO_ANSWER`, `BRIDGE_AGC_*`, `BRIDGE_CONTROL_BIND`/`_PORT`,
+`BRIDGE_AUTO_ANSWER`, `BRIDGE_AGC_*`, `BRIDGE_CONTACTS_REFRESH`, `BRIDGE_CONTROL_BIND`/`_PORT`,
 `BRIDGE_WS_URL`, `BRIDGE_INTERNAL_SECRET`, `BRIDGE_BACKEND_URL`,
 `BRIDGE_LOCAL_IP`, which stay global) is then
 set per line as
@@ -127,6 +127,28 @@ in it (`occ talk:room:promote`). If renaming fails or takes longer than two
 seconds the call rings anyway, under the name the room had. A room meant
 for anything besides this line's calls is the wrong place for it.
 
+### Naming the caller
+
+With `CONTACTS=true` as well, `{caller}` becomes the name and organisation
+from an address book, followed by the number: "Call from Maria (Example),
++4930123456".
+
+The address books are those `NOTIFY_USER` can see: its own, those shared
+with it, and the instance's list of accounts if that is enabled. So the way
+to offer names is to share an address book with that account, read-only.
+Because everybody in the room sees them, it should not be a private one.
+
+They are read in the background every `BRIDGE_CONTACTS_REFRESH` seconds and
+kept in memory; a caller never waits for them, and an outage leaves the
+last names in place. A number that belongs to several people is announced
+as the organisation they share, or as the number alone.
+
+Address books hold numbers the way people write them. `COUNTRY_CODE`,
+`AREA_CODE` and `TRUNK_PREFIX` say how to read one that is not
+international: with `49` and `30`, all of `+49 30 123456`, `030 123456` and
+`123456` are the same. Brazilian mobile numbers match with and without
+their ninth digit.
+
 ## Required
 
 | Variable | Meaning |
@@ -185,6 +207,10 @@ for anything besides this line's calls is the wrong place for it.
 | `BRIDGE_NOTIFY_APP_PASSWORD` | (empty) | Per-line. App password for `BRIDGE_NOTIFY_USER`'s account. |
 | `BRIDGE_RING_ROOM_NAME` | (empty) | Per-line. What the room is called from the moment a call rings in it; must contain `{caller}` - see "Showing who is calling" above. Empty leaves its name alone. |
 | `BRIDGE_UNKNOWN_CALLER` | `unknown number` | Per-line. What `{caller}` says for a caller who withheld their number. |
+| `BRIDGE_CONTACTS` | `false` | Per-line. Whether `{caller}` gives the name from the address books `BRIDGE_NOTIFY_USER` can see - see "Naming the caller" above. Needs `BRIDGE_RING_ROOM_NAME`. |
+| `BRIDGE_COUNTRY_CODE` / `BRIDGE_AREA_CODE` | (empty) | Per-line. Where numbers written without them belong, digits only, e.g. `49` and `30`. |
+| `BRIDGE_TRUNK_PREFIX` | `0` | Per-line. What precedes a national number when dialled at home and is dropped from abroad. Empty where nothing is dropped. |
+| `BRIDGE_CONTACTS_REFRESH` | 300 | Seconds between two readings of the address books. |
 
 ## Media relay (only if the gateway can't reach this host directly)
 

@@ -64,6 +64,16 @@ class InboundCalls:
 
     def __init__(self, client):
         self.client = client
+        self.contacts = None   # a talk_ocs.ContactDirectory, for a line that wants names
+
+    def announcement(self, line, caller: str) -> str:
+        """What the room is called while this call rings. The number stays
+        beside a name: the name is only as good as the address book, and
+        the number is what one calls back."""
+        number = announced_number(caller)
+        name = self.contacts.name_for(number) if self.contacts and number else ""
+        return line.ring_room_name.replace(
+            "{caller}", f"{name}, {number}" if name else number or line.unknown_caller)
 
     async def room_for(self, line, caller: str, dialled: str):
         """Which room an incoming call belongs in, and who the caller is
@@ -196,7 +206,7 @@ class InboundCalls:
             # gives up meanwhile is still noticed.
             await asyncio.to_thread(
                 talk_ocs.name_room, roomid, line.notify_user, line.notify_app_password,
-                line.ring_room_name.replace("{caller}", announced_number(caller) or line.unknown_caller))
+                self.announcement(line, caller))
 
         with self.client._call_sessions_lock:
             entry = self.client._call_sessions.get(call_id)

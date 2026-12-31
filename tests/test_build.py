@@ -109,6 +109,18 @@ class ConfigBuildTest(unittest.TestCase):
             with env(BRIDGE_RING_ROOM_NAME="Call from caller"):
                 pass
 
+    def test_names_cannot_be_asked_for_where_nothing_shows_them(self):
+        account = {"BRIDGE_NOTIFY_USER": "lobby", "BRIDGE_NOTIFY_APP_PASSWORD": "app-password"}
+        with env(BRIDGE_CONTACTS="true", BRIDGE_RING_ROOM_NAME="Call from {caller}",
+                 BRIDGE_COUNTRY_CODE="+49", **account) as config:
+            self.assertTrue(config.lines[0].contacts)
+            self.assertEqual(config.lines[0].country_code, "49")
+        for wrong in ({"BRIDGE_CONTACTS": "true", **account}, {"BRIDGE_COUNTRY_CODE": "de"},
+                      {"BRIDGE_CONTACTS": "true", "BRIDGE_RING_ROOM_NAME": "Call from {caller}"}):
+            with self.subTest(wrong=wrong), self.assertRaises(RuntimeError):
+                with env(**wrong):
+                    pass
+
     def test_the_environment_a_test_sees_is_only_the_one_it_asked_for(self):
         """Run from a shell that sourced a deployment's env file, the suite
         would otherwise read that deployment's settings and answer
