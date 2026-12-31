@@ -81,6 +81,10 @@ class StubLine:
         self.notify_app_password = ""
         self.ring_room_name = ""
         self.unknown_caller = "unknown number"
+        self.contacts = False
+        self.country_code = ""
+        self.area_code = ""
+        self.trunk_prefix = "0"
         self.__dict__.update(overrides)
 
 

@@ -17,7 +17,7 @@
 import unittest
 
 from sip_messages import (VALID_NUMBER, announced_number, dialled_number, digest_response,
-                          extract_contact_uri, md5hex, parse_auth_challenge,
+                          extract_contact_uri, md5hex, number_forms, parse_auth_challenge,
                           parse_sip_headers)
 
 
@@ -154,6 +154,44 @@ class AnnouncedNumberTest(unittest.TestCase):
                        "<sip:unavailable@192.0.2.1>", ""):
             with self.subTest(header=header):
                 self.assertEqual(announced_number(header), "")
+
+
+class NumberFormsTest(unittest.TestCase):
+    def same(self, one, other, **reading):
+        return bool(number_forms(one, **reading) & number_forms(other, **reading))
+
+    def test_one_number_written_six_ways(self):
+        for written in ("+49 30 123456", "0049 30 123456", "030/123456", "(030) 12 34 56",
+                        "+49 (0)30 123456", "tel:+49-30-123456;ext=7", "123456"):
+            with self.subTest(written=written):
+                self.assertTrue(self.same("+4930123456", written, country_code="49", area_code="30"))
+
+    def test_a_gateway_that_leaves_out_the_plus_is_understood(self):
+        self.assertTrue(self.same("4930123456", "030 123456", country_code="49"))
+
+    def test_other_numbers_stay_other_numbers(self):
+        for other in ("+4930123457", "+4330123456", "040 123456", "3012345", ""):
+            with self.subTest(other=other):
+                self.assertFalse(self.same("+4930123456", other, country_code="49", area_code="30"))
+
+    def test_an_explicit_country_code_is_never_read_as_an_area(self):
+        self.assertEqual(number_forms("+30123456", country_code="49", area_code="30"), {"30123456"})
+
+    def test_the_trunk_prefix_is_a_setting(self):
+        """Italy keeps its zero when dialled from abroad."""
+        self.assertTrue(self.same("+390612345678", "06 12345678", country_code="39", trunk_prefix=""))
+
+    def test_a_brazilian_mobile_is_the_same_with_and_without_its_ninth_digit(self):
+        reading = {"country_code": "55", "area_code": "21"}
+        for written in ("+55 21 98888-0000", "+55 21 8888-0000", "(21) 98888-0000", "021 8888-0000",
+                        "98888-0000", "8888-0000"):
+            with self.subTest(written=written):
+                self.assertTrue(self.same("21988880000", written, **reading))
+        self.assertFalse(self.same("+552122220000", "+5521922220000", **reading))   # a landline has none
+
+    def test_an_internal_phone_is_nobodys_number(self):
+        """`**611` without its stars is a number somebody may well have."""
+        self.assertEqual(number_forms("**611"), set())
 
 
 class NumberAllowlistTest(unittest.TestCase):
