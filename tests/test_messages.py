@@ -16,7 +16,7 @@
 """What the message helpers compute."""
 import unittest
 
-from sip_messages import (VALID_NUMBER, announced_number, dialled_number, digest_response,
+from sip_messages import (VALID_NUMBER, announced_number, dialled_number, digest_response, readable_number,
                           extract_contact_uri, md5hex, number_forms, parse_auth_challenge,
                           parse_sip_headers)
 
@@ -157,6 +157,14 @@ class AnnouncedNumberTest(unittest.TestCase):
 
 
 class NumberFormsTest(unittest.TestCase):
+    def test_a_brazilian_number_is_shown_the_way_it_is_written(self):
+        for announced, shown in (("+5521912345678", "(21) 91234-5678"), ("5521912345678", "(21) 91234-5678"),
+                                 ("021912345678", "(21) 91234-5678"), ("2131234567", "(21) 3123-4567"),
+                                 ("+4930123456", "+4930123456"), ("190", "190"), ("**620", "**620"), ("", "")):
+            with self.subTest(announced):
+                self.assertEqual(readable_number(announced, "55"), shown)
+        self.assertEqual(readable_number("+5521912345678", "49"), "+5521912345678")
+
     def same(self, one, other, **reading):
         return bool(number_forms(one, **reading) & number_forms(other, **reading))
 

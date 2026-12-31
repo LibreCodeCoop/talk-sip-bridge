@@ -118,9 +118,21 @@ BRIDGE_RING_ROOM_NAME=Call from {caller}
 ```
 
 `{caller}` is the number as the gateway announced it, or `UNKNOWN_CALLER`
-for a caller who withheld theirs. The new name stays until somebody else
+for a caller who withheld theirs. With `COUNTRY_CODE=55` a
+Brazilian number is written the usual way, `(21) 91234-5678`. The new name stays until somebody else
 calls. That leaves one line per caller in the conversation, which doubles
 as its call log, and a missed call still says whose it was.
+
+With `IDLE_ROOM_NAME` set the room goes back to that name when the call is
+over, and when the bridge starts, in case it was stopped during a call:
+
+```
+BRIDGE_IDLE_ROOM_NAME=Telephone
+```
+
+That is a second line in the conversation per call, and Talk then words a
+missed call with this name. `RING_CHAT_MESSAGE` keeps the caller in the
+conversation.
 
 Everybody in the room sees the name. `NOTIFY_USER` needs moderator rights
 in it (`occ talk:room:promote`). If renaming fails or takes longer than two
@@ -212,6 +224,7 @@ their ninth digit.
 | `BRIDGE_NOTIFY_USER` | (empty) | Per-line. Nextcloud account the bridge signs into to ring a call on this line's behalf, via Talk's own OCS call API - see "Ring notification" above. Empty leaves the line ringing with no Talk-side signal, as before this existed. |
 | `BRIDGE_NOTIFY_APP_PASSWORD` | (empty) | Per-line. App password for `BRIDGE_NOTIFY_USER`'s account. |
 | `BRIDGE_RING_ROOM_NAME` | (empty) | Per-line. What the room is called from the moment a call rings in it; must contain `{caller}` - see "Showing who is calling" above. Empty leaves its name alone. |
+| `BRIDGE_IDLE_ROOM_NAME` | (empty) | Per-line. What the room is called when no call is in it. Needs `BRIDGE_RING_ROOM_NAME`. Empty leaves the last caller's name. |
 | `BRIDGE_RING_CHAT_MESSAGE` | `false` | Per-line. Whether every call also leaves that name as a message in the conversation. Needs `BRIDGE_RING_ROOM_NAME`. |
 | `BRIDGE_UNKNOWN_CALLER` | `unknown number` | Per-line. What `{caller}` says for a caller who withheld their number. |
 | `BRIDGE_CONTACTS` | `false` | Per-line. Whether `{caller}` gives the name from the address books `BRIDGE_NOTIFY_USER` can see - see "Naming the caller" above. Needs `BRIDGE_RING_ROOM_NAME`. |

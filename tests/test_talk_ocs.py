@@ -24,6 +24,7 @@ import asyncio
 import io
 import json
 import threading
+import time
 import unittest
 import urllib.error
 from unittest import mock
@@ -235,7 +236,7 @@ class NameRoomTest(unittest.TestCase):
             with self.subTest(error=error):
                 named, said = self.name(RecordingOpener(fail_at=1, error=error))
                 self.assertFalse(named)
-                self.assertIn("Could not name room", said)
+                self.assertIn("Could not rename room", said)
 
     def test_missing_moderator_rights_are_named_as_the_reason(self):
         error = urllib.error.HTTPError("u", 403, "Forbidden", {}, io.BytesIO(b""))
@@ -425,6 +426,91 @@ class SlowStartTest(unittest.TestCase):
 
     def test_a_caller_who_gives_up_has_the_ring_stopped_after_it_started(self):
         self.assertEqual(self.ring("ring-session", None), ["started", "stopped"])
+
+
+@needs_media_stack
+class LeftoverSessionTest(unittest.TestCase):
+    """A session of the notify account that nobody is behind any more."""
+
+    def in_call(self, user, age):
+        import room_presence
+        client = mock.Mock()
+        client.call_manager.line = StubLine(notify_user=USER)
+        update = {"users": [{"sessionId": "s", "inCall": 1, "userId": user, "lastPing": time.time() - age}],
+                  "changed": [{"sessionId": "t", "inCall": 1}]}
+        seen = room_presence.RoomPresence(client).without_leftovers(update)
+        self.assertEqual(seen["changed"], update["changed"])
+        return bool(seen["users"][0]["inCall"])
+
+    def test_only_the_accounts_own_silent_session_is_not_in_the_call(self):
+        self.assertFalse(self.in_call(USER, age=600))
+        self.assertTrue(self.in_call(USER, age=10), "somebody may answer with this account")
+        self.assertTrue(self.in_call("somebody", age=600))
+
+
+@needs_media_stack
+class IdleRoomNameTest(unittest.TestCase):
+    """The room is called after a caller only while that call lasts."""
+
+    def run_calls(self, scenario, **line):
+        import inbound_call
+        from talk_client import TalkClient
+        named = []
+        client = mock.Mock(_call_sessions={}, _call_sessions_lock=threading.Lock())
+        client.ws.send = mock.AsyncMock()
+        client._room_joined_event.wait = mock.AsyncMock()
+        client.presence.leave = mock.AsyncMock()
+        client.call_manager.line = StubLine(default_room_token=ROOM, notify_user=USER, notify_app_password=PASSWORD,
+                                            **{"ring_room_name": "Call from {caller}", "idle_room_name": "Telephone", **line})
+
+        async def main():
+            client.run_later = lambda coro, label: asyncio.ensure_future(coro)
+            client.inbound = inbound_call.InboundCalls(client)
+            with mock.patch.object(talk_ocs, "name_room", lambda *a, **k: named.append(a[3])), \
+                    mock.patch.object(talk_ocs, "enter_room", lambda *a: (object(), "session")), \
+                    mock.patch.object(talk_ocs, "start_ring", lambda *a: True), \
+                    mock.patch.object(talk_ocs, "ring_everyone", lambda *a: None), \
+                    mock.patch.object(talk_ocs, "end_room_call", lambda *a: None), \
+                    mock.patch.object(talk_ocs, "stop_ring", lambda *a: None):
+                await scenario(client, lambda call_id: TalkClient._teardown_call(client, call_id, ROOM))
+
+        asyncio.run(main())
+        return named
+
+    @staticmethod
+    async def ring(client, call_id, number):
+        from call import INBOUND, Call
+        client._call_sessions[call_id] = Call(sip_call_id=call_id, kind=INBOUND, number=number)
+        await client.inbound.ring(call_id, f"<sip:{number}@192.0.2.1>")
+
+    def test_the_name_comes_back_when_the_call_is_over(self):
+        for answered in (False, True):
+            async def scenario(client, end, answered=answered):
+                await self.ring(client, "a", "111")
+                client._call_sessions["a"].waiting_for_accept = not answered
+                await end("a")
+            with self.subTest(answered=answered):
+                self.assertEqual(self.run_calls(scenario), ["Call from 111", "Telephone"])
+
+    def test_the_name_of_the_next_caller_is_left_alone(self):
+        async def scenario(client, end):
+            await self.ring(client, "a", "111")
+            await self.ring(client, "b", "222")
+            await end("a")
+            await end("b")
+        self.assertEqual(self.run_calls(scenario), ["Call from 111", "Call from 222", "Telephone"])
+
+    def test_starting_gives_the_room_its_name_back(self):
+        async def scenario(client, end):
+            await client.inbound.restore_room_name()
+        self.assertEqual(self.run_calls(scenario), ["Telephone"])
+
+    def test_without_a_name_for_it_the_room_keeps_the_callers(self):
+        async def scenario(client, end):
+            await client.inbound.restore_room_name()
+            await self.ring(client, "a", "111")
+            await end("a")
+        self.assertEqual(self.run_calls(scenario, idle_room_name=""), ["Call from 111"])
 
 
 class StopRingTest(unittest.TestCase):
