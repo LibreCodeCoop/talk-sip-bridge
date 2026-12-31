@@ -93,7 +93,10 @@ def attendee(actor_id, attendee_id, actor_type="users"):
 class StartRingTest(unittest.TestCase):
     def ring(self, opener):
         with env(), mock.patch("urllib.request.build_opener", return_value=opener):
-            return talk_ocs.start_ring(ROOM, USER, PASSWORD)
+            entered, session_id = talk_ocs.enter_room(ROOM, USER, PASSWORD)
+            if entered is None:
+                return None, None
+            return talk_ocs.start_ring(entered, ROOM, USER, PASSWORD), session_id
 
     def test_the_room_session_is_established_before_the_call_is_joined(self):
         """Reversing these two gets a 404 from Talk's RequireParticipant
@@ -131,8 +134,25 @@ class StartRingTest(unittest.TestCase):
     def test_no_credentials_means_no_requests_at_all(self):
         opener = RecordingOpener()
         with env(), mock.patch("urllib.request.build_opener", return_value=opener):
-            self.assertEqual(talk_ocs.start_ring(ROOM, "", ""), (None, None))
+            self.assertEqual(talk_ocs.enter_room(ROOM, "", ""), (None, None))
         self.assertEqual(opener.requests, [])
+
+    def test_no_answer_in_time_may_still_be_a_ringing_room(self):
+        """Talk answers once every device has been notified. Somebody picked
+        up in Talk while the bridge had stopped waiting for them."""
+        for error in (TimeoutError("read"), urllib.error.URLError(TimeoutError("connect")),
+                      urllib.error.HTTPError("url", 504, "Gateway Timeout", {}, None)):
+            with self.subTest(repr(error)):
+                opener = RecordingOpener([join_reply()], fail_at=2, error=error)
+                self.assertEqual(self.ring(opener), (True, "session-1"))
+                self.assertEqual(opener.requests[1]["timeout"], 30)
+
+    def test_a_refused_call_is_not_a_ringing_room(self):
+        for code in (400, 403, 404):
+            with self.subTest(code):
+                opener = RecordingOpener([join_reply()], fail_at=2,
+                                         error=urllib.error.HTTPError("url", code, "no", {}, None))
+                self.assertEqual(self.ring(opener), (False, "session-1"))
 
 
 class RingEveryoneTest(unittest.TestCase):
@@ -190,7 +210,7 @@ class RingOrderTest(unittest.TestCase):
 
     CALL = "call-1"
 
-    def ring(self, while_starting=None):
+    def ring(self, while_starting=None, starts=True):
         import inbound_call
         from call import INBOUND, Call
         caller = "<sip:+4930123@192.0.2.1>;tag=1"
@@ -206,12 +226,13 @@ class RingOrderTest(unittest.TestCase):
             happened.append("ring")
             if while_starting:
                 while_starting(sessions)
-            return object(), "session"
+            return starts
 
         def ring_everyone(roomid, user, password, wanted):
             happened.append(("everyone", wanted()))
 
-        with mock.patch.object(talk_ocs, "start_ring", start_ring), \
+        with mock.patch.object(talk_ocs, "enter_room", lambda *a: (object(), "session")), \
+                mock.patch.object(talk_ocs, "start_ring", start_ring), \
                 mock.patch.object(talk_ocs, "stop_ring", lambda *a: happened.append("stop")), \
                 mock.patch.object(talk_ocs, "ring_everyone", ring_everyone):
             asyncio.run(inbound_call.InboundCalls(client).ring(self.CALL, caller))
@@ -220,14 +241,77 @@ class RingOrderTest(unittest.TestCase):
     def test_everybody_is_rung_once_the_call_has_started(self):
         self.assertEqual(self.ring(), ["ring", ("everyone", True)])
 
-    def test_a_ring_nobody_waits_for_any_more_is_stopped(self):
-        """Until it has started there is nothing for whoever ends the call
-        to stop, so the one starting it has to look again."""
+    def test_nobody_else_is_rung_for_a_call_that_is_over(self):
         def answered(sessions):
             sessions[self.CALL].waiting_for_accept = False
         for what, happens in (("given up", dict.clear), ("answered", answered)):
             with self.subTest(what):
-                self.assertEqual(self.ring(while_starting=happens), ["ring", "stop"])
+                self.assertEqual(self.ring(while_starting=happens), ["ring", ("everyone", False)])
+
+    def test_a_refused_ring_leaves_the_room_again(self):
+        self.assertEqual(self.ring(starts=False), ["ring", "stop"])
+
+
+@needs_media_stack
+class SlowStartTest(unittest.TestCase):
+    """What the room does while Talk is still busy starting the call."""
+
+    CALL = "call-1"
+
+    def ring(self, *steps):
+        """Rings, and plays the steps before Talk answers: a session that
+        enters the call, or None for the caller hanging up."""
+        import inbound_call
+        from call import INBOUND, Call
+        from room_presence import RoomPresence
+        from room_state import RoomCallState
+        from talk_client import TalkClient
+        sessions = {self.CALL: Call(sip_call_id=self.CALL, kind=INBOUND, number="1", roomid=ROOM)}
+        happened, later = [], []
+
+        async def scenario():
+            loop = asyncio.get_running_loop()
+            client = mock.Mock(_call_sessions=sessions, _call_sessions_lock=threading.Lock(),
+                               own_sessionid="bridge", _room_call=RoomCallState())
+            client.ws.send = mock.AsyncMock()
+            client._room_joined_event.wait = mock.AsyncMock()
+            client._entry_roomid.return_value = ROOM
+            client.run_later = lambda coro, label: later.append(asyncio.ensure_future(coro))
+            client.call_manager.line = StubLine(default_room_token=ROOM, notify_user=USER,
+                                                notify_app_password=PASSWORD)
+            client.call_manager.answer = lambda: happened.append("answered")
+            client.presence.leave = mock.AsyncMock()
+            client.inbound = inbound_call.InboundCalls(client)
+            presence = RoomPresence(client)
+            await presence.updated({"users": []})
+
+            def start_ring(*args):
+                for step in steps:
+                    coro = (TalkClient._teardown_call(client, self.CALL, ROOM) if step is None else
+                            presence.updated({"changed": [{"sessionId": step, "inCall": 1}]}))
+                    asyncio.run_coroutine_threadsafe(coro, loop).result(5)
+                happened.append("started")
+                return True
+
+            with mock.patch.object(talk_ocs, "enter_room", lambda *a: (object(), "ring-session")), \
+                    mock.patch.object(talk_ocs, "start_ring", start_ring), \
+                    mock.patch.object(talk_ocs, "ring_everyone", lambda *a: None), \
+                    mock.patch.object(talk_ocs, "stop_ring", lambda *a: happened.append("stopped")):
+                await client.inbound.ring(self.CALL, "<sip:1@192.0.2.1>")
+                await asyncio.gather(*later)
+
+        asyncio.run(scenario())
+        return happened
+
+    def test_the_bridge_does_not_answer_its_own_ring(self):
+        self.assertEqual(self.ring("ring-session"), ["started"])
+
+    def test_somebody_who_picks_up_is_answered_at_once(self):
+        """And the ring is stopped only after it has started."""
+        self.assertEqual(self.ring("ring-session", "human"), ["answered", "started", "stopped"])
+
+    def test_a_caller_who_gives_up_has_the_ring_stopped_after_it_started(self):
+        self.assertEqual(self.ring("ring-session", None), ["started", "stopped"])
 
 
 class StopRingTest(unittest.TestCase):
