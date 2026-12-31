@@ -55,3 +55,17 @@ path = ["LICENSE"]
 precedence = "aggregate"
 SPDX-FileCopyrightText = "Free Software Foundation, Inc. <https://fsf.org/>"
 SPDX-License-Identifier = "GPL-3.0-or-later"
+
+# How LibreCode packages this fork. Nothing here comes from the project it
+# was forked from.
+[[annotations]]
+path = [
+    ".dockerignore",
+    ".github/workflows/images.yml",
+    "container/asterisk/Dockerfile",
+    "container/bridge/Dockerfile",
+    "container/bridge/constraints.txt",
+]
+precedence = "aggregate"
+SPDX-FileCopyrightText = "2026 LibreCode Coop and contributors"
+SPDX-License-Identifier = "GPL-3.0-or-later"
