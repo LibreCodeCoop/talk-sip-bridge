@@ -38,7 +38,7 @@ jobs:
         if: matrix.image == 'talk-sip-bridge'
         run: >-
           docker run --rm --network none --read-only --tmpfs /tmp
-          -v "$PWD:/src:ro" -w /src candidate
+          -e BRIDGE_CODE=/app -v "$PWD:/src:ro" -w /src candidate
           python -m unittest discover -s tests -t .
       - name: Check that Asterisk starts
         if: matrix.image == 'talk-sip-asterisk'
