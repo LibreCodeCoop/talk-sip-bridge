@@ -13,7 +13,7 @@
 # SPDX-FileContributor: Anthropic Claude Opus 5 (AI generated content)
 # SPDX-License-Identifier: GPL-3.0-or-later
 
-aiortc
-av
-numpy
-websockets
+aiortc==1.18.1
+av==19.1.0
+numpy==2.6.0
+websockets==17.4
