@@ -125,29 +125,6 @@ class StartRingTest(unittest.TestCase):
             self.assertEqual(request["headers"].get("Ocs-apirequest".lower()), "true")
             self.assertTrue(request["headers"].get("authorization", "").startswith("Basic "))
 
-    def test_real_users_are_rung_individually_except_the_ringing_account(self):
-        """Joining the call alone leaves a stale client painting an
-        incoming-call screen that does nothing, so each attendee is rung."""
-        opener = RecordingOpener([
-            join_reply(), {},
-            participants_reply(attendee("user-a", 11), attendee(USER, 12),
-                               attendee("guest", 13, actor_type="guests")),
-            {},
-        ])
-        self.ring(opener)
-        self.assertIn(("POST", f"/call/{ROOM}/ring/11"), opener.calls)
-        self.assertNotIn(("POST", f"/call/{ROOM}/ring/12"), opener.calls)  # the ringing account itself
-        self.assertNotIn(("POST", f"/call/{ROOM}/ring/13"), opener.calls)  # not a user
-
-    def test_a_failure_to_ring_one_attendee_does_not_undo_the_call(self):
-        """The join-driven ring stays in place regardless."""
-        opener = RecordingOpener(
-            [join_reply(), {}, participants_reply(attendee("user-a", 11))],
-            fail_at=4, error=urllib.error.HTTPError("u", 400, "Bad", {}, io.BytesIO(b"dnd")))
-        result, session_id = self.ring(opener)
-        self.assertIsNotNone(result)
-        self.assertEqual(session_id, "session-1")
-
     def test_an_unreachable_server_is_reported_rather_than_raised(self):
         """A call that cannot ring must not take down the message loop."""
         opener = RecordingOpener(fail_at=1)
@@ -158,6 +135,54 @@ class StartRingTest(unittest.TestCase):
         with env(), mock.patch("urllib.request.build_opener", return_value=opener):
             self.assertEqual(talk_ocs.start_ring(ROOM, "", ""), (None, None))
         self.assertEqual(opener.requests, [])
+
+
+class RingEveryoneTest(unittest.TestCase):
+    PEOPLE = participants_reply(attendee("user-a", 11), attendee(USER, 12), attendee("user-b", 14),
+                                attendee("guest", 13, actor_type="guests"))
+
+    def ring(self, opener, **kwargs):
+        with env(), mock.patch("urllib.request.build_opener", return_value=opener), \
+                mock.patch("builtins.print") as printed:
+            talk_ocs.ring_everyone(ROOM, USER, PASSWORD, **kwargs)
+        return " ".join(str(c.args[0]) for c in printed.call_args_list)
+
+    def test_real_users_are_rung_individually_except_the_ringing_account(self):
+        """Joining the call alone leaves a stale client painting an
+        incoming-call screen that does nothing, so each attendee is rung."""
+        opener = RecordingOpener([self.PEOPLE])
+        self.ring(opener)
+        self.assertCountEqual(opener.calls[1:], [("POST", f"/call/{ROOM}/ring/11"),
+                                                 ("POST", f"/call/{ROOM}/ring/14")])
+
+    def test_nobody_waits_for_somebody_elses_notification(self):
+        both = threading.Barrier(2, timeout=5)
+
+        class Meeting(RecordingOpener):
+            def open(self, req, timeout=None):
+                if "/ring/" in req.full_url:
+                    both.wait()   # breaks unless the other ring is under way too
+                return super().open(req, timeout)
+
+        opener = Meeting([self.PEOPLE])
+        self.ring(opener)
+        self.assertEqual(len(opener.calls), 3)
+
+    def test_a_failure_to_ring_one_does_not_keep_the_others_from_ringing(self):
+        opener = RecordingOpener([self.PEOPLE], fail_at=2,
+                                 error=urllib.error.HTTPError("u", 400, "Bad", {}, io.BytesIO(b"dnd")))
+        said = self.ring(opener)
+        self.assertEqual(len(opener.calls), 3)
+        self.assertIn("Could not ring", said)
+        self.assertIn("Rang", said)
+
+    def test_a_call_that_is_over_rings_nobody(self):
+        opener = RecordingOpener([self.PEOPLE])
+        self.ring(opener, wanted=lambda: False)
+        self.assertEqual(len(opener.calls), 1)
+
+    def test_an_unreachable_server_is_reported_rather_than_raised(self):
+        self.assertIn("Could not list", self.ring(RecordingOpener(fail_at=1, error=urllib.error.URLError("x"))))
 
 
 class NameRoomTest(unittest.TestCase):
@@ -197,6 +222,9 @@ class NameRoomTest(unittest.TestCase):
         self.assertIn("moderator", self.name(RecordingOpener(fail_at=1, error=error))[1])
 
 
+EVERYONE = ("everyone", True)
+
+
 @needs_media_stack
 class RingOrderTest(unittest.TestCase):
     """InboundCalls.ring, with everything that would reach a server
@@ -205,7 +233,7 @@ class RingOrderTest(unittest.TestCase):
     CALL = "call-1"
     KNOWN = '"Somebody" <sip:+4930123@192.0.2.1>;tag=1'
 
-    def ring(self, caller, hang_up_while_naming=False, known_as="", **line):
+    def ring(self, caller, hang_up_while_naming=False, known_as="", while_starting=None, **line):
         import inbound_call
         from call import INBOUND, Call
         sessions = {self.CALL: Call(sip_call_id=self.CALL, kind=INBOUND, number=caller)}
@@ -224,10 +252,17 @@ class RingOrderTest(unittest.TestCase):
 
         def start_ring(*args):
             happened.append("ring")
+            if while_starting:
+                while_starting(sessions)
             return object(), "session"
 
+        def ring_everyone(roomid, user, password, wanted):
+            happened.append(("everyone", wanted()))
+
         with mock.patch.object(talk_ocs, "name_room", name_room), \
-                mock.patch.object(talk_ocs, "start_ring", start_ring):
+                mock.patch.object(talk_ocs, "start_ring", start_ring), \
+                mock.patch.object(talk_ocs, "stop_ring", lambda *a: happened.append("stop")), \
+                mock.patch.object(talk_ocs, "ring_everyone", ring_everyone):
             calls = inbound_call.InboundCalls(client)
             calls.contacts = mock.Mock()
             calls.contacts.name_for.return_value = known_as
@@ -238,31 +273,40 @@ class RingOrderTest(unittest.TestCase):
         """The notification keeps the name it was sent with. And the fake
         reports failure, which must not cost the ringing."""
         self.assertEqual(self.ring(self.KNOWN, ring_room_name="Call from {caller}"),
-                         ["Call from +4930123", "ring"])
+                         ["Call from +4930123", "ring", EVERYONE])
 
     def test_a_withheld_number_is_said_to_be_one(self):
         self.assertEqual(self.ring("<sip:anonymous@anonymous.invalid>",
                                    ring_room_name="Call from {caller}", unknown_caller="nobody"),
-                         ["Call from nobody", "ring"])
+                         ["Call from nobody", "ring", EVERYONE])
 
     def test_nothing_is_renamed_unless_asked_for(self):
-        self.assertEqual(self.ring(self.KNOWN), ["ring"])
+        self.assertEqual(self.ring(self.KNOWN), ["ring", EVERYONE])
 
     def test_a_known_caller_is_named_beside_their_number(self):
         """The number is what one calls back, and the only part of this
         that did not come out of an address book."""
         self.assertEqual(self.ring(self.KNOWN, known_as="Maria (Example)",
                                    ring_room_name="Call from {caller}"),
-                         ["Call from Maria (Example), +4930123", "ring"])
+                         ["Call from Maria (Example), +4930123", "ring", EVERYONE])
 
     def test_a_withheld_number_is_not_looked_up(self):
         self.assertEqual(self.ring("<sip:anonymous@anonymous.invalid>", known_as="Maria",
                                    ring_room_name="Call from {caller}"),
-                         ["Call from unknown number", "ring"])
+                         ["Call from unknown number", "ring", EVERYONE])
 
     def test_a_caller_who_gives_up_meanwhile_does_not_ring(self):
         self.assertEqual(self.ring(self.KNOWN, hang_up_while_naming=True,
                                    ring_room_name="Call from {caller}"), ["Call from +4930123"])
+
+    def test_a_ring_nobody_waits_for_any_more_is_stopped(self):
+        """Until it has started there is nothing for whoever ends the call
+        to stop, so the one starting it has to look again."""
+        def answered(sessions):
+            sessions[self.CALL].waiting_for_accept = False
+        for what, happens in (("given up", dict.clear), ("answered", answered)):
+            with self.subTest(what):
+                self.assertEqual(self.ring(self.KNOWN, while_starting=happens), ["ring", "stop"])
 
 
 class StopRingTest(unittest.TestCase):
