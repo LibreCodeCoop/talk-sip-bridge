@@ -109,6 +109,21 @@ def announced_number(from_header: str) -> str:
     return number if re.fullmatch(r"(?=.*[0-9])[0-9+*#]{1,32}", number) else ""
 
 
+def readable_number(number: str, country_code: str = "") -> str:
+    """The number the way people write it down, for the countries whose
+    way is known here. Any other number stays as it was announced."""
+    digits = number.lstrip("+")
+    if country_code != "55" or not digits.isdigit():
+        return number
+    if len(digits) in (12, 13) and digits.startswith("55"):
+        digits = digits[2:]
+    elif number.startswith("+"):
+        return number
+    elif len(digits) in (11, 12) and digits.startswith("0"):
+        digits = digits[1:]
+    return f"({digits[:2]}) {digits[2:-4]}-{digits[-4:]}" if len(digits) in (10, 11) else number
+
+
 def number_forms(number: str, country_code: str = "", area_code: str = "",
                  trunk_prefix: str = "0") -> set:
     """Every international number, digits only, that a written one can
