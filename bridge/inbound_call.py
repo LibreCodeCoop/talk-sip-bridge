@@ -39,7 +39,7 @@ import talk_ocs
 import talk_sip_bridge
 from config import config
 from dialin_ivr import DialInIvr
-from sip_messages import announced_number, caller_number
+from sip_messages import announced_number, readable_number, caller_number
 
 
 def is_conference_call(line, dialled: str, caller: str) -> bool:
@@ -78,8 +78,9 @@ class InboundCalls:
         the number is what one calls back."""
         number = announced_number(caller)
         name = self.contacts.name_for(number) if self.contacts and number else ""
+        shown = readable_number(number, line.country_code)
         return line.ring_room_name.replace(
-            "{caller}", f"{name}, {number}" if name else number or line.unknown_caller)
+            "{caller}", f"{name}, {shown}" if name else shown or line.unknown_caller)
 
     async def room_for(self, line, caller: str, dialled: str):
         """Which room an incoming call belongs in, and who the caller is

@@ -118,7 +118,8 @@ BRIDGE_RING_ROOM_NAME=Call from {caller}
 ```
 
 `{caller}` is the number as the gateway announced it, or `UNKNOWN_CALLER`
-for a caller who withheld theirs. The new name stays until somebody else
+for a caller who withheld theirs. With `COUNTRY_CODE=55` a
+Brazilian number is written the usual way, `(21) 91234-5678`. The new name stays until somebody else
 calls. That leaves one line per caller in the conversation, which doubles
 as its call log, and a missed call still says whose it was.
 
