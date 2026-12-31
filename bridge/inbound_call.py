@@ -234,8 +234,12 @@ class InboundCalls:
             await self.stop_ring(roomid, opener, line)
             return
         print(f"[talk] Ringing {line.notify_user} for call {call_id} from {caller}, watching room {roomid} for accept")
-        await asyncio.to_thread(talk_ocs.ring_everyone, roomid, line.notify_user, line.notify_app_password,
-                                lambda: self.still_ringing(call_id))
+        account = roomid, line.notify_user, line.notify_app_password
+        tasks = [asyncio.to_thread(talk_ocs.ring_everyone, *account, lambda: self.still_ringing(call_id))]
+        if line.ring_chat_message:
+            # After the call has started, so that it is the last line.
+            tasks.append(asyncio.to_thread(talk_ocs.write_caller, *account, self.announcement(line, caller)))
+        await asyncio.gather(*tasks)
 
     def still_ringing(self, call_id: str) -> bool:
         with self.client._call_sessions_lock:

@@ -115,7 +115,7 @@ class ConfigBuildTest(unittest.TestCase):
                  BRIDGE_COUNTRY_CODE="+49", **account) as config:
             self.assertTrue(config.lines[0].contacts)
             self.assertEqual(config.lines[0].country_code, "49")
-        for wrong in ({"BRIDGE_CONTACTS": "true", **account}, {"BRIDGE_COUNTRY_CODE": "de"},
+        for wrong in ({"BRIDGE_CONTACTS": "true", **account}, {"BRIDGE_COUNTRY_CODE": "de"}, {"BRIDGE_RING_CHAT_MESSAGE": "true"},
                       {"BRIDGE_CONTACTS": "true", "BRIDGE_RING_ROOM_NAME": "Call from {caller}"}):
             with self.subTest(wrong=wrong), self.assertRaises(RuntimeError):
                 with env(**wrong):

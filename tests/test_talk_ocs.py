@@ -222,6 +222,33 @@ class NameRoomTest(unittest.TestCase):
         self.assertIn("moderator", self.name(RecordingOpener(fail_at=1, error=error))[1])
 
 
+class WriteCallerTest(unittest.TestCase):
+    def write(self, text, **opener):
+        opener = RecordingOpener(**opener)
+        with env(), mock.patch("urllib.request.build_opener", return_value=opener), \
+                mock.patch("builtins.print") as printed:
+            talk_ocs.write_caller(ROOM, USER, PASSWORD, text)
+        return opener.requests[0], " ".join(str(c.args[0]) for c in printed.call_args_list)
+
+    def test_it_is_a_message_that_notifies_nobody(self):
+        sent, _ = self.write("Call from +4930123")
+        self.assertTrue(sent["url"].endswith(f"/ocs/v2.php/apps/spreed/api/v1/chat/{ROOM}"))
+        self.assertEqual(sent["body"], {"message": "Call from +4930123", "silent": True})
+
+    def test_a_name_from_an_address_book_is_only_text(self):
+        sent, _ = self.write('Call from @all **M_aria** [x](https://a.example) `<b>`\n# (Example), +4930123')
+        self.assertEqual(sent["body"]["message"],
+                         "Call from all M aria x (https a.example) b (Example), +4930123")
+
+    def test_a_long_one_is_cut(self):
+        self.assertEqual(len(self.write("x" * 300)[0]["body"]["message"]), 255)
+
+    def test_failing_is_reported_without_the_caller(self):
+        _, said = self.write("Call from +4930123", fail_at=1, error=urllib.error.URLError("down"))
+        self.assertIn("Could not write", said)
+        self.assertNotIn("4930123", said)
+
+
 EVERYONE = ("everyone", True)
 
 
@@ -262,6 +289,7 @@ class RingOrderTest(unittest.TestCase):
         with mock.patch.object(talk_ocs, "name_room", name_room), \
                 mock.patch.object(talk_ocs, "start_ring", start_ring), \
                 mock.patch.object(talk_ocs, "stop_ring", lambda *a: happened.append("stop")), \
+                mock.patch.object(talk_ocs, "write_caller", lambda *a: happened.append(("wrote", a[-1]))), \
                 mock.patch.object(talk_ocs, "ring_everyone", ring_everyone):
             calls = inbound_call.InboundCalls(client)
             calls.contacts = mock.Mock()
@@ -298,6 +326,12 @@ class RingOrderTest(unittest.TestCase):
     def test_a_caller_who_gives_up_meanwhile_does_not_ring(self):
         self.assertEqual(self.ring(self.KNOWN, hang_up_while_naming=True,
                                    ring_room_name="Call from {caller}"), ["Call from +4930123"])
+
+    def test_the_line_in_the_conversation_follows_the_start_of_the_call(self):
+        happened = self.ring(self.KNOWN, known_as="Maria", ring_room_name="Call from {caller}",
+                             ring_chat_message=True)
+        self.assertEqual(happened[:2], ["Call from Maria, +4930123", "ring"])
+        self.assertCountEqual(happened[2:], [EVERYONE, ("wrote", "Call from Maria, +4930123")])
 
     def test_a_ring_nobody_waits_for_any_more_is_stopped(self):
         """Until it has started there is nothing for whoever ends the call

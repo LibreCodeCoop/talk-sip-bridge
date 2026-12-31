@@ -80,6 +80,7 @@ class StubLine:
         self.notify_user = ""
         self.notify_app_password = ""
         self.ring_room_name = ""
+        self.ring_chat_message = False
         self.unknown_caller = "unknown number"
         self.contacts = False
         self.country_code = ""

@@ -81,6 +81,26 @@ def name_room(roomid: str, nc_user: str, nc_app_password: str, name: str) -> boo
     return False
 
 
+def write_caller(roomid: str, nc_user: str, nc_app_password: str, text: str):
+    """Leaves a line in the conversation saying who is calling.
+
+    Talk's own line says that this account started a call, which is the
+    same for every caller, and the conversation list shows the last line
+    rather than the room's name. Silent, because the call itself is what
+    notifies. Best effort, and nothing waits for it.
+
+    The text may hold a name from somebody's address book, so whatever Talk
+    would read as a mention, a link or formatting is taken out."""
+    text = " ".join(re.sub(r"://|[@*_~`#<>|\\\[\]\x00-\x1f]", " ", text).split())[:255]
+    base = config.backend_url.rstrip('/')
+    auth_header = "Basic " + base64.b64encode(f"{nc_user}:{nc_app_password}".encode()).decode()
+    try:
+        request(urllib.request.build_opener(), base, auth_header, "POST",
+                f"/ocs/v2.php/apps/spreed/api/v1/chat/{roomid}", {"message": text, "silent": True})
+    except (urllib.error.URLError, OSError) as e:
+        print(f"[talk] Could not write who is calling in room {roomid}: {e!r}")
+
+
 def start_ring(roomid: str, nc_user: str, nc_app_password: str):
     """Uses Talk's own OCS call-signaling API (POST .../call/{token}) to
     make the bridge's Nextcloud account one more device joining the room's
